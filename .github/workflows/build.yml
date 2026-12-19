@@ -1,0 +1,55 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: docker build -t nodiskuse:test .
+
+      - name: Test the build
+        run: test/wire-test.sh nodiskuse:test
+
+      - name: Check the tag name
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(docker image inspect --format '{{ index .Config.Labels "io.airbyte.version" }}' nodiskuse:test)
+          case "${GITHUB_REF_NAME}" in
+            "${version}-nodiskuse."*) ;;
+            *)
+              echo "The tag must look like ${version}-nodiskuse.<n>, got ${GITHUB_REF_NAME}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Push to GHCR
+        if: github.ref_type == 'tag'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 --tag "${IMAGE}:${GITHUB_REF_NAME}" --push .
+
+      - name: Test the pushed image
+        if: github.ref_type == 'tag'
+        run: |
+          docker pull "${IMAGE}:${GITHUB_REF_NAME}"
+          test/wire-test.sh "${IMAGE}:${GITHUB_REF_NAME}"
