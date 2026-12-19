@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # Checks, against a real MongoDB, which find commands a connector image sends.
 #
-#   test/wire-test.sh <patched image>
+#   test/wire-test.sh <airbyte checkout> <connector> <patched image>
 #
 # The MongoDB profiler records every command the server receives. The test runs
 # a full-refresh sync with the upstream image and with the patched image, then
 # reads the profiler:
 #   - upstream: every find carries allowDiskUse (shows that the test can see it)
 #   - patched:  no find carries allowDiskUse, and all documents are still read
+# It also checks that the patched image holds the notice of modification, and
+# that its files have the same names, modes and owners as in the upstream image.
 #
 # Set CONTAINER_ENGINE=podman to run with Podman. Needs python3 on the host.
 set -euo pipefail
 
-PATCHED=${1:?usage: test/wire-test.sh <patched image>}
+USAGE="usage: wire-test.sh <airbyte checkout> <connector> <patched image>"
+METADATA=${1:?${USAGE}}/airbyte-integrations/connectors/${2:?${USAGE}}/metadata.yaml
+PATCHED=${3:?${USAGE}}
 ENGINE=${CONTAINER_ENGINE:-docker}
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
-UPSTREAM=$(sed -n 's/^ARG UPSTREAM_IMAGE=//p' "${ROOT}/Dockerfile")
-UPSTREAM_COMMIT=$(sed -n 's/^ARG UPSTREAM_COMMIT=//p' "${ROOT}/Dockerfile")
+metadata() {
+  sed -n "s/^ *$1: *//p" "${METADATA}"
+}
+# The official image of the version that the checkout holds.
+UPSTREAM=docker.io/$(metadata dockerRepository):$(metadata dockerImageTag)
 MONGO_IMAGE=docker.io/library/mongo:7
 DOCS=250
 
@@ -113,11 +119,22 @@ expect() {
   esac
 }
 
-revision=$("${ENGINE}" image inspect --format '{{ index .Config.Labels "io.airbyte.git-revision" }}' "${PATCHED}")
-case "${UPSTREAM_COMMIT}" in
-  "${revision}"*) echo "upstream commit ${UPSTREAM_COMMIT} matches the image revision ${revision}" ;;
-  *) fail "UPSTREAM_COMMIT ${UPSTREAM_COMMIT} does not match the image revision ${revision}" ;;
-esac
+for file in NOTICE.md LICENSE; do
+  "${ENGINE}" run --rm --entrypoint cat "${PATCHED}" "/airbyte/nodiskuse/${file}" >/dev/null ||
+    fail "the image does not hold /airbyte/nodiskuse/${file}"
+done
+echo "the image holds the notice of modification and the license"
+
+# Mode, owner and name of every file of the application, without the notice directory.
+layout() {
+  "${ENGINE}" run --rm --entrypoint sh "$1" -c \
+    "cd /airbyte && stat -c '%A %U:%G %n' * bin/* lib/* | grep -v ' nodiskuse\$'"
+}
+layout "${UPSTREAM}" >"${WORK}/layout-upstream.txt"
+layout "${PATCHED}" >"${WORK}/layout-patched.txt"
+diff "${WORK}/layout-upstream.txt" "${WORK}/layout-patched.txt" ||
+  fail "the files of the image differ from ${UPSTREAM} (lines with < are upstream)"
+echo "the image holds the same $(wc -l <"${WORK}/layout-patched.txt" | tr -d ' ') files as ${UPSTREAM}, with the same modes and owners"
 
 "${ENGINE}" network create "${ID}" >/dev/null
 "${ENGINE}" run -d --name "${ID}" --network "${ID}" --network-alias mongo \

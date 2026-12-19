@@ -1,9 +1,11 @@
 name: build
 
+# Builds the connector from the fork commit that source.env pins.
+# A tag such as 3.0.6-nodiskuse.1 also publishes the image to GHCR.
 on:
   push:
     branches: [main]
-    tags: ["*"]
+    tags: ["*-nodiskuse.*"]
   pull_request:
   workflow_dispatch:
 
@@ -11,7 +13,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  image:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,11 +23,34 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Build
-        run: docker build -t nodiskuse:test .
+      - name: Read the pinned fork commit
+        run: cat source.env >> "${GITHUB_ENV}"
 
-      - name: Test the build
-        run: test/wire-test.sh nodiskuse:test
+      - name: Check out the fork
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.FORK_REPOSITORY }}
+          ref: ${{ env.FORK_COMMIT }}
+          path: airbyte
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "21"
+
+      - name: Build the connector
+        working-directory: airbyte
+        run: |
+          # Gradle copies src/dist into the application, so the image holds the notice and the license.
+          mkdir -p "airbyte-integrations/connectors/${CONNECTOR}/src/dist/nodiskuse"
+          cp ../LICENSE ../NOTICE.md "airbyte-integrations/connectors/${CONNECTOR}/src/dist/nodiskuse/"
+          ./gradlew --no-scan ":airbyte-integrations:connectors:${CONNECTOR}:distTar"
+
+      - name: Build the image
+        run: build/build-image.sh airbyte "${CONNECTOR}" --load --tag nodiskuse:test
+
+      - name: Test the image
+        run: test/wire-test.sh airbyte "${CONNECTOR}" nodiskuse:test
 
       - name: Check the tag name
         if: github.ref_type == 'tag'
@@ -45,11 +70,41 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "${GITHUB_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          # Upstream's Dockerfile runs commands in the image, so the arm64 build needs emulation.
+          docker run --privileged --rm tonistiigi/binfmt --install arm64
           docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 --tag "${IMAGE}:${GITHUB_REF_NAME}" --push .
+          build/build-image.sh airbyte "${CONNECTOR}" \
+            --platform linux/amd64,linux/arm64 --tag "${IMAGE}:${GITHUB_REF_NAME}" --push
 
       - name: Test the pushed image
         if: github.ref_type == 'tag'
         run: |
           docker pull "${IMAGE}:${GITHUB_REF_NAME}"
-          test/wire-test.sh "${IMAGE}:${GITHUB_REF_NAME}"
+          test/wire-test.sh airbyte "${CONNECTOR}" "${IMAGE}:${GITHUB_REF_NAME}"
+
+  # Upstream's own tests of the connector, run on the fork commit. They take longer than
+  # the image build, so they run beside it and do not hold the image back.
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read the pinned fork commit
+        run: cat source.env >> "${GITHUB_ENV}"
+
+      - name: Check out the fork
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.FORK_REPOSITORY }}
+          ref: ${{ env.FORK_COMMIT }}
+          path: airbyte
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: "21"
+
+      - name: Run the connector's tests
+        working-directory: airbyte
+        run: ./gradlew --no-scan ":airbyte-integrations:connectors:${CONNECTOR}:test"

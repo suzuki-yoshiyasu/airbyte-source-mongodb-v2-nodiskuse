@@ -1,10 +1,16 @@
 # airbyte-source-mongodb-v2-nodiskuse
 
-Airbyte's `source-mongodb-v2` connector with one change: the full-refresh `find` does not set `allowDiskUse`.
+This repository builds an image of Airbyte's MongoDB source connector with one change: the full-refresh `find` does not set `allowDiskUse`.
 
-> **Modified software.** This is a modified copy of the Airbyte connector.
+> **Modified software.** The image is a modified copy of the Airbyte connector.
 > It is not an official Airbyte image, and Airbyte does not support it.
 > See [NOTICE.md](NOTICE.md).
+
+The source change is one commit in a fork of airbytehq/airbyte:
+branch [`suzuki-yoshiyasu/source-mongodb-nodiskuse`](https://github.com/suzuki-yoshiyasu/airbyte/tree/suzuki-yoshiyasu/source-mongodb-nodiskuse) of `suzuki-yoshiyasu/airbyte`.
+This repository holds no connector source. It checks out the fork commit that [source.env](source.env) pins and builds it.
+
+The name of this repository says `v2` because the first build was made from `source-mongodb-v2` 2.0.7. Upstream has since renamed the connector to `source-mongodb`.
 
 ## Why
 
@@ -19,16 +25,20 @@ The official connector sets the option on every full-refresh read, so a sync fro
 The [DocumentDB documentation](https://docs.aws.amazon.com/documentdb/latest/developerguide/functional-differences.html) says that `find` does not support the option.
 
 The read sorts by `_id` only, and the `_id` index serves that sort.
-The connector's aggregation queries still set `allowDiskUse`, because DocumentDB accepts it there.
+The connector's discover aggregation still sets `allowDiskUse`, because DocumentDB accepts it there.
 
 ## Image
 
 ```text
-ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:2.0.7-nodiskuse.1
+ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.1
 ```
 
-The image is built on `airbyte/source-mongodb-v2:2.0.7` for `linux/amd64` and `linux/arm64`.
-A tag has the form `<upstream version>-nodiskuse.<build number>`.
+A tag has the form `<upstream version>-nodiskuse.<build number>`. The images are built for `linux/amd64` and `linux/arm64`.
+
+| Tag | Built from |
+|---|---|
+| `3.0.6-nodiskuse.1` | The fork commit in [source.env](source.env): upstream `source-mongodb` 3.0.6 plus the change. |
+| `2.0.7-nodiskuse.1` | Upstream `source-mongodb-v2` 2.0.7, with the class replaced in the official image. |
 
 ## Use the image in Airbyte
 
@@ -37,59 +47,42 @@ A tag has the form `<upstream version>-nodiskuse.<build number>`.
 3. Create a source that uses the new connector.
 4. In the connection, select a **Full refresh** sync mode for every stream.
 
-## Status
-
-| Sync mode | Status |
-|---|---|
-| Full refresh | The `find` no longer carries `allowDiskUse`. Tested against MongoDB 7. Not yet confirmed against DocumentDB. |
-| Incremental (CDC) | Unchanged from upstream. Against DocumentDB, upstream 2.0.7 failed while it parsed the resume token (`Expected canonical type equal to 130, but found 1`). |
+Incremental (CDC) sync is unchanged from upstream.
 
 ## How the image is built
 
-The [Dockerfile](Dockerfile) uses the JDK and the jars that the upstream image already holds.
+The [workflow](.github/workflows/build.yml) uses upstream's own build steps on the fork commit.
 
-1. Download `MongoDbInitialLoadRecordIterator.java` from the commit the upstream image was built from, and check its SHA-256.
-2. Delete the two `.allowDiskUse(true)` lines.
-3. Compile the file against the jars in the image.
-4. Replace the class in the connector jar.
+1. Check out the fork commit that [source.env](source.env) pins.
+2. Copy [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md) into the connector's `src/dist/nodiskuse`. Gradle puts that directory into the application, so the image holds it as `/airbyte/nodiskuse`.
+3. `./gradlew :airbyte-integrations:connectors:source-mongodb:distTar` builds the connector.
+4. [build/build-image.sh](build/build-image.sh) builds the image with upstream's `docker-images/Dockerfile.java-connector` and the base image that the connector's `metadata.yaml` names.
 
-[build/patch.sh](build/patch.sh) stops the build in these cases:
-
-- The downloaded file is not the pinned file.
-- The file does not hold exactly two `allowDiskUse` calls.
-- The compiled class is not already in the jar, or the list of files in the jar changes.
-- The class in the jar still calls `allowDiskUse`.
+A second job runs the connector's own tests on the same commit.
 
 ## Test
 
+[test/wire-test.sh](test/wire-test.sh) starts MongoDB 7 with the profiler on, so the server records every command it receives.
+It runs a full-refresh sync with the official image and with the built image, then reads the profiler.
+
+- With the official image, every `find` carries `allowDiskUse`. This shows that the test can see the option.
+- With the built image, no `find` carries the option, and every document is still read.
+
+The test also checks that the built image holds the notice, and that its files have the same names, modes and owners as in the official image.
+
+To run it yourself, check out the fork commit, build the connector and the image as the workflow does, then run:
+
 ```sh
-docker build -t nodiskuse:test .
-test/wire-test.sh nodiskuse:test
+test/wire-test.sh <airbyte checkout> source-mongodb <image>
 ```
 
 To use Podman, set `CONTAINER_ENGINE=podman`. The test needs `python3`.
 
-The test starts MongoDB 7 with the profiler on, so the server records every command it receives.
-It runs a full-refresh sync with the upstream image and with the patched image, then reads the profiler.
+## Move to a newer upstream version
 
-```text
-upstream: 250 records, 2 finds, 2 with allowDiskUse
-patched, schema enforced: 250 records, 2 finds, 0 with allowDiskUse
-patched, schemaless: 250 records, 2 finds, 0 with allowDiskUse
-PASS
-```
-
-The upstream run shows that the test can see the option. The patched runs show that the option is gone and that every document is still read.
-
-## Move to another upstream version
-
-1. In the Dockerfile, change these values together:
-   - `UPSTREAM_IMAGE`: the tag and the digest of the upstream image.
-   - `UPSTREAM_COMMIT`: the commit that the image's `io.airbyte.git-revision` label names.
-   - `SOURCE_SHA256`: the SHA-256 of the source file at that commit.
-   - `EXPECTED_CALLS`: the number of `.allowDiskUse(true)` lines in that file.
-2. Run the test.
-3. Push a tag such as `2.1.1-nodiskuse.1`. The [workflow](.github/workflows/build.yml) tests the build, pushes the image, and tests the pushed image.
+1. In the fork, rebase the branch onto the newer upstream commit and push it.
+2. Put the new commit into [source.env](source.env) and push. The workflow builds and tests it.
+3. Push a tag of the form `<upstream version>-nodiskuse.<build number>`. The workflow publishes the image and tests the published image.
 
 ## License
 
