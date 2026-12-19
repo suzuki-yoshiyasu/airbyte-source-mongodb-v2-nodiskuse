@@ -35,7 +35,7 @@ docker buildx build \
   --label "io.airbyte.version=${version}" \
   --label "io.airbyte.git-revision=${revision}" \
   --label "org.opencontainers.image.source=https://github.com/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse" \
-  --label "org.opencontainers.image.description=Modified copy of Airbyte ${CONNECTOR}: the full-refresh find does not set allowDiskUse. Not an official Airbyte image." \
+  --label "org.opencontainers.image.description=Modified copy of Airbyte ${CONNECTOR} for Amazon DocumentDB. Not an official Airbyte image." \
   --label "org.opencontainers.image.licenses=Elastic-2.0" \
   "$@" \
   "${CONNECTOR_DIR}"

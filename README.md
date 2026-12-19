@@ -1,12 +1,12 @@
 # airbyte-source-mongodb-v2-nodiskuse
 
-This repository builds an image of Airbyte's MongoDB source connector with one change: the full-refresh `find` does not set `allowDiskUse`.
+This repository builds an image of Airbyte's MongoDB source connector with two changes for Amazon DocumentDB. The main one: the full-refresh `find` does not set `allowDiskUse`.
 
 > **Modified software.** The image is a modified copy of the Airbyte connector.
 > It is not an official Airbyte image, and Airbyte does not support it.
 > See [NOTICE.md](NOTICE.md).
 
-The source change is one commit in a fork of airbytehq/airbyte:
+The source changes are commits on top of upstream in a fork of airbytehq/airbyte:
 branch [`suzuki-yoshiyasu/source-mongodb-nodiskuse`](https://github.com/suzuki-yoshiyasu/airbyte/tree/suzuki-yoshiyasu/source-mongodb-nodiskuse) of `suzuki-yoshiyasu/airbyte`.
 This repository holds no connector source. It checks out the fork commit that [source.env](source.env) pins and builds it.
 
@@ -27,17 +27,26 @@ The [DocumentDB documentation](https://docs.aws.amazon.com/documentdb/latest/dev
 The read sorts by `_id` only, and the `_id` index serves that sort.
 The connector's discover aggregation still sets `allowDiskUse`, because DocumentDB accepts it there.
 
+DocumentDB also rejects the `listCollections` filter on `type` that the connector uses to find views:
+
+```text
+Command failed with error 303: 'Field 'type' is currently not supported'
+```
+
+When the server rejects that filter, the built connector keeps every collection name.
+
 ## Image
 
 ```text
-ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.1
+ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.2
 ```
 
 A tag has the form `<upstream version>-nodiskuse.<build number>`. The images are built for `linux/amd64` and `linux/arm64`.
 
 | Tag | Built from |
 |---|---|
-| `3.0.6-nodiskuse.1` | The fork commit in [source.env](source.env): upstream `source-mongodb` 3.0.6 plus the change. |
+| `3.0.6-nodiskuse.2` | The fork commit in [source.env](source.env): upstream `source-mongodb` 3.0.6 plus both changes. |
+| `3.0.6-nodiskuse.1` | Upstream `source-mongodb` 3.0.6 plus the `allowDiskUse` change only. Its check fails on DocumentDB. |
 | `2.0.7-nodiskuse.1` | Upstream `source-mongodb-v2` 2.0.7, with the class replaced in the official image. |
 
 ## Use the image in Airbyte
