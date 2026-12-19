@@ -6,7 +6,8 @@
 # The MongoDB profiler records every command the server receives. The test runs
 # a full-refresh sync with the upstream image and with the patched image, then
 # reads the profiler:
-#   - upstream: every find carries allowDiskUse (shows that the test can see it)
+#   - upstream: the find that reads the documents carries allowDiskUse (shows that
+#               the test can see it; the connector's other finds do not set it)
 #   - patched:  no find carries allowDiskUse, and all documents are still read
 # It also checks that the patched image holds the notice of modification, and
 # that its files have the same names, modes and owners as in the upstream image.
@@ -106,7 +107,7 @@ EOF
   echo "${records} ${finds}"
 }
 
-# with_flag is "all" or "none": how many of the finds must carry allowDiskUse.
+# with_flag is "some" or "none": how many of the finds must carry allowDiskUse.
 expect() {
   local name=$1 with_flag=$2 records finds flagged
   read -r records finds flagged <<<"$3"
@@ -114,7 +115,7 @@ expect() {
   [ "${records}" -eq "${DOCS}" ] || fail "${name}: expected ${DOCS} records"
   [ "${finds}" -ge 1 ] || fail "${name}: the profiler saw no find"
   case "${with_flag}" in
-    all) [ "${flagged}" -eq "${finds}" ] || fail "${name}: expected allowDiskUse on every find" ;;
+    some) [ "${flagged}" -ge 1 ] || fail "${name}: expected allowDiskUse on a find" ;;
     none) [ "${flagged}" -eq 0 ] || fail "${name}: expected no allowDiskUse" ;;
   esac
 }
@@ -152,7 +153,7 @@ done
 mongo "db.getSiblingDB('testdb').customers.insertMany(
          Array.from({length: ${DOCS}}, (_, i) => ({name: 'name-' + i, n: i})))" >/dev/null
 
-expect "upstream" all "$(sync "${UPSTREAM}" true)"
+expect "upstream" some "$(sync "${UPSTREAM}" true)"
 expect "patched, schema enforced" none "$(sync "${PATCHED}" true)"
 expect "patched, schemaless" none "$(sync "${PATCHED}" false)"
 

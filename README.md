@@ -65,7 +65,7 @@ A second job runs the connector's own tests on the same commit.
 [test/wire-test.sh](test/wire-test.sh) starts MongoDB 7 with the profiler on, so the server records every command it receives.
 It runs a full-refresh sync with the official image and with the built image, then reads the profiler.
 
-- With the official image, every `find` carries `allowDiskUse`. This shows that the test can see the option.
+- With the official image, the `find` that reads the documents carries `allowDiskUse`. This shows that the test can see the option.
 - With the built image, no `find` carries the option, and every document is still read.
 
 The test also checks that the built image holds the notice, and that its files have the same names, modes and owners as in the official image.
