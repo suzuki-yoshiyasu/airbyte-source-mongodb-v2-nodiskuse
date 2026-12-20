@@ -11,6 +11,8 @@ It is not an official Airbyte image, and Airbyte does not support it.
     `allowDiskUse`.
   - `MongoDbSourceMetadataQuerier` keeps every collection name when the server
     rejects the `listCollections` filter on `type`.
+  - `MongoDbSourceMetadataQuerier` discovers a schemaless stream from the first
+    document (`$limit`) instead of a random one (`$sample`).
 - Source of the modification: branch `suzuki-yoshiyasu/source-mongodb-nodiskuse`
   of <https://github.com/suzuki-yoshiyasu/airbyte>.
 - Build of the image: <https://github.com/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse>.

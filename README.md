@@ -1,6 +1,6 @@
 # airbyte-source-mongodb-v2-nodiskuse
 
-This repository builds an image of Airbyte's MongoDB source connector with two changes for Amazon DocumentDB. The main one: the full-refresh `find` does not set `allowDiskUse`.
+This repository builds an image of Airbyte's MongoDB source connector with three changes for Amazon DocumentDB. The main one: the full-refresh `find` does not set `allowDiskUse`.
 
 > **Modified software.** The image is a modified copy of the Airbyte connector.
 > It is not an official Airbyte image, and Airbyte does not support it.
@@ -35,17 +35,22 @@ Command failed with error 303: 'Field 'type' is currently not supported'
 
 When the server rejects that filter, the built connector keeps every collection name.
 
+With the source option `schema_enforced` set to `false`, discovery reads one document of each collection with `$sample: {size: 1}`.
+DocumentDB fails that query at random with error 17287, `Bad query specified`, and discovery then omits the collection.
+The built connector reads the first document with `$limit` instead.
+
 ## Image
 
 ```text
-ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.2
+ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.3
 ```
 
 A tag has the form `<upstream version>-nodiskuse.<build number>`. The images are built for `linux/amd64` and `linux/arm64`.
 
 | Tag | Built from |
 |---|---|
-| `3.0.6-nodiskuse.2` | The fork commit in [source.env](source.env): upstream `source-mongodb` 3.0.6 plus both changes. |
+| `3.0.6-nodiskuse.3` | The fork commit in [source.env](source.env): upstream `source-mongodb` 3.0.6 plus the three changes. |
+| `3.0.6-nodiskuse.2` | Upstream `source-mongodb` 3.0.6 plus the `allowDiskUse` and `listCollections` changes. Schemaless discovery omits collections at random on DocumentDB. |
 | `3.0.6-nodiskuse.1` | Upstream `source-mongodb` 3.0.6 plus the `allowDiskUse` change only. Its check fails on DocumentDB. |
 | `2.0.7-nodiskuse.1` | Upstream `source-mongodb-v2` 2.0.7, with the class replaced in the official image. |
 
