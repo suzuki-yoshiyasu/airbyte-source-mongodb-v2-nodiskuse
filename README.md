@@ -1,6 +1,6 @@
 # airbyte-source-mongodb-v2-nodiskuse
 
-This repository builds an image of Airbyte's MongoDB source connector with three changes for Amazon DocumentDB. The main one: the full-refresh `find` does not set `allowDiskUse`.
+This repository builds an image of Airbyte's MongoDB source connector that works with Amazon DocumentDB, for full refresh and for incremental (CDC) sync.
 
 > **Modified software.** The image is a modified copy of the Airbyte connector.
 > It is not an official Airbyte image, and Airbyte does not support it.
@@ -39,17 +39,28 @@ With the source option `schema_enforced` set to `false`, discovery reads one doc
 DocumentDB fails that query at random with error 17287, `Bad query specified`, and discovery then omits the collection.
 The built connector reads the first document with `$limit` instead.
 
+Three more differences stop incremental sync, and the built connector handles them:
+
+- The resume token of a DocumentDB change stream starts with another type byte than MongoDB's, so the official connector cannot read its time.
+- DocumentDB rejects `fullDocumentBeforeChange` with error 40415. The built connector then emits a delete with the `_id` only.
+- DocumentDB replies carry `operationTime` instead of `$clusterTime`.
+
+DocumentDB records the changes of a collection only after its change stream is [enabled](https://docs.aws.amazon.com/documentdb/latest/developerguide/change_streams.html).
+The built connector fails an incremental sync when a selected collection has no enabled change stream. It logs a warning when it is not allowed to list them.
+
 ## Image
 
 ```text
-ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.3
+ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse:3.0.6-nodiskuse.5
 ```
 
 A tag has the form `<upstream version>-nodiskuse.<build number>`. The images are built for `linux/amd64` and `linux/arm64`.
 
 | Tag | Built from |
 |---|---|
-| `3.0.6-nodiskuse.3` | The fork commit in [source.env](source.env): upstream `source-mongodb` 3.0.6 plus the three changes. |
+| `3.0.6-nodiskuse.5` | The fork commit in [source.env](source.env): `.4` plus the check that change streams are enabled. |
+| `3.0.6-nodiskuse.4` | `.3` plus incremental sync from DocumentDB change streams. |
+| `3.0.6-nodiskuse.3` | Upstream `source-mongodb` 3.0.6 plus the `allowDiskUse`, `listCollections` and `$sample` changes. Full refresh only on DocumentDB. |
 | `3.0.6-nodiskuse.2` | Upstream `source-mongodb` 3.0.6 plus the `allowDiskUse` and `listCollections` changes. Schemaless discovery omits collections at random on DocumentDB. |
 | `3.0.6-nodiskuse.1` | Upstream `source-mongodb` 3.0.6 plus the `allowDiskUse` change only. Its check fails on DocumentDB. |
 | `2.0.7-nodiskuse.1` | Upstream `source-mongodb-v2` 2.0.7, with the class replaced in the official image. |
@@ -59,9 +70,9 @@ A tag has the form `<upstream version>-nodiskuse.<build number>`. The images are
 1. In Airbyte, go to **Settings** > **Sources** > **New connector** > **Add a new Docker connector**.
 2. Enter a name, the repository `ghcr.io/suzuki-yoshiyasu/airbyte-source-mongodb-v2-nodiskuse`, and the tag.
 3. Create a source that uses the new connector.
-4. In the connection, select a **Full refresh** sync mode for every stream.
+4. In the connection, select a **Full refresh** or an **Incremental** sync mode for each stream.
 
-Incremental (CDC) sync is unchanged from upstream.
+For incremental sync, enable the change streams of the collections first. Sync more often than the change stream log retention of the cluster.
 
 ## How the image is built
 
